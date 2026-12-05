@@ -26,8 +26,9 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/healthz", "summary": "Liveness, WAL mode, and active dictionary count"},
     {"method": "GET", "path": "/routes", "summary": "List available JSON API endpoints"},
     {"method": "POST", "path": "/api/rewrite", "summary": "Execute query rewrite, compliance gate, and audit"},
-    {"method": "POST", "path": "/api/lexicon/publish", "summary": "Publish a versioned synonym & compliance dictionary"},
-    {"method": "POST", "path": "/api/lexicon/rollback", "summary": "Roll back a channel to a prior dictionary version"},
+    {"method": "POST", "path": "/api/lexicon/publish", "summary": "Publish a versioned synonym & compliance dictionary (idempotent re-publish)"},
+    {"method": "POST", "path": "/api/lexicon/rollback", "summary": "Roll back a channel to a prior dictionary version (idempotent re-drive)"},
+    {"method": "POST", "path": "/api/lexicon/withdraw", "summary": "Withdraw one canary version from its buckets without touching neighbouring versions"},
     {"method": "GET", "path": "/api/audit", "summary": "Query persisted rewrite audit receipts and hash chain status"},
 )
 
@@ -114,9 +115,31 @@ def dispatch(
                     f"Missing required fields: {', '.join(missing)}",
                 )
             published = ctx.orchestrator.publish_lexicon(payload)
-            return HTTPStatus.CREATED, {
-                "status": "published",
+            return HTTPStatus.CREATED if not published.idempotent_replayed else HTTPStatus.OK, {
+                "status": "published" if not published.idempotent_replayed else "idempotent_replayed",
+                "idempotent_replayed": published.idempotent_replayed,
                 "lexicon": published.to_dict(),
+            }
+
+        if verb == "POST" and clean_path == "/api/lexicon/withdraw":
+            required = ("version_id",)
+            missing = [k for k in required if k not in payload]
+            if missing:
+                return _error_response(
+                    HTTPStatus.BAD_REQUEST,
+                    "MISSING_FIELD",
+                    f"Missing required fields: {', '.join(missing)}",
+                )
+            withdrawal = ctx.orchestrator.withdraw_canary(
+                channel=str(payload.get("channel", "app_search")),
+                version_id=str(payload["version_id"]),
+                reason=str(payload.get("reason", "api_withdrawal")),
+                operator=str(payload.get("operator", "api")),
+            )
+            return HTTPStatus.OK, {
+                "status": "withdrawn" if not withdrawal.idempotent_replayed else "idempotent_replayed",
+                "idempotent_replayed": withdrawal.idempotent_replayed,
+                "withdrawal": withdrawal.to_dict(),
             }
 
         if verb == "POST" and clean_path == "/api/lexicon/rollback":
@@ -135,7 +158,8 @@ def dispatch(
                 replay_timestamp=payload.get("replay_timestamp"),
             )
             return HTTPStatus.OK, {
-                "status": "rolled_back",
+                "status": "rolled_back" if not rb_receipt.idempotent_replayed else "idempotent_replayed",
+                "idempotent_replayed": rb_receipt.idempotent_replayed,
                 "receipt": rb_receipt.to_dict(),
                 "reconciliation": reconciliation.to_dict(),
             }

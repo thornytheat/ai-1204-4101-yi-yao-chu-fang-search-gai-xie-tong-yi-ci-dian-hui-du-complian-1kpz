@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-import uuid
 from typing import Any
 
 from rx_synonym_router.core import (
@@ -18,6 +17,7 @@ from rx_synonym_router.core import (
 )
 
 from .contracts import (
+    BucketWithdrawalReceipt,
     CanaryResolution,
     ComplianceRuleRecord,
     LexiconVersionPayload,
@@ -32,6 +32,18 @@ def compute_user_bucket(channel: str, user_id: str) -> int:
     """Deterministically hash (channel, user_id) into a traffic bucket in [0, 99]."""
     digest = hashlib.sha256(f"{channel.strip()}::{user_id.strip()}".encode("utf-8")).hexdigest()
     return int(digest[:8], 16) % 100
+
+
+def deterministic_rollback_event_id(channel: str, target_version_id: str) -> str:
+    """Derive a stable rollback event id so a repeated rollback collapses onto one event (idempotency)."""
+    digest = hashlib.sha256(f"rollback::{channel.strip()}::{target_version_id.strip()}".encode("utf-8")).hexdigest()
+    return f"rb-{digest[:12]}"
+
+
+def deterministic_withdrawal_event_id(channel: str, version_id: str) -> str:
+    """Derive a stable single-bucket withdrawal event id for idempotent re-driving."""
+    digest = hashlib.sha256(f"withdraw::{channel.strip()}::{version_id.strip()}".encode("utf-8")).hexdigest()
+    return f"wd-{digest[:12]}"
 
 
 def half_open_time_overlaps(start_a: str, end_a: str, start_b: str, end_b: str) -> bool:
@@ -196,12 +208,22 @@ class WindowRegistryStore:
 
         with self.db.transaction() as conn:
             existing_same = conn.execute(
-                "SELECT version_id FROM lexicon_versions WHERE version_id = ?",
+                "SELECT * FROM lexicon_versions WHERE version_id = ?",
                 (version_id,),
             ).fetchone()
             if existing_same is not None:
+                # Idempotent re-publish: an identical payload returns the stored version untouched.
+                existing_payload = _load_payload(conn, existing_same)
+                if existing_payload.spec.fingerprint == fp:
+                    return LexiconVersionPayload(
+                        spec=existing_payload.spec,
+                        synonym_pairs=existing_payload.synonym_pairs,
+                        compliance_rules=existing_payload.compliance_rules,
+                        idempotent_replayed=True,
+                    )
                 raise LexiconOverlapError(
-                    f"Dictionary version '{version_id}' already exists.",
+                    f"Dictionary version '{version_id}' already exists with different content "
+                    "(re-publishing the same version_id requires an identical payload).",
                     details={"conflicting_version_id": version_id},
                 )
 
@@ -325,6 +347,7 @@ class WindowRegistryStore:
             bucket_end=payload.spec.bucket_end,
             evaluated_at=evaluated_at,
             payload=payload,
+            pinned_at=now_utc_iso(),
         )
 
     def rollback(
@@ -336,9 +359,15 @@ class WindowRegistryStore:
         operator: str = "system",
         extend_effective_to: str | None = None,
     ) -> RollbackReceipt:
-        """Roll back active releases on a channel to target_version_id with full bucket coverage."""
+        """Roll back active releases on a channel to target_version_id with full bucket coverage.
+
+        Idempotent: the rollback event id is deterministic in (channel, target_version_id).
+        Re-driving an already-applied rollback performs no state mutation and returns the
+        persisted event marked ``idempotent_replayed=True``. Re-rolling forward after a
+        competing newer rollback reactivates the versions this event originally withdrew.
+        """
         now = now_utc_iso()
-        event_id = f"rb-{uuid.uuid4().hex[:12]}"
+        event_id = deterministic_rollback_event_id(channel, target_version_id)
 
         with self.db.transaction() as conn:
             target_row = conn.execute(
@@ -350,6 +379,11 @@ class WindowRegistryStore:
                     f"Cannot roll back: target version '{target_version_id}' not found on channel '{channel}'."
                 )
 
+            prior_event = conn.execute(
+                "SELECT * FROM lexicon_rollback_events WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+
             other_active = conn.execute(
                 """
                 SELECT version_id FROM lexicon_versions
@@ -358,13 +392,7 @@ class WindowRegistryStore:
                 """,
                 (channel, ReleaseStatus.ACTIVE.value, target_version_id),
             ).fetchall()
-            rolled_ids = tuple(str(r["version_id"]) for r in other_active)
-
-            for rid in rolled_ids:
-                conn.execute(
-                    "UPDATE lexicon_versions SET status = ?, updated_at = ? WHERE version_id = ?",
-                    (ReleaseStatus.ROLLED_BACK.value, now, rid),
-                )
+            current_other_ids = tuple(str(r["version_id"]) for r in other_active)
 
             new_eff_to = extend_effective_to or str(target_row["effective_to"])
             target_payload = _load_payload(conn, target_row)
@@ -380,6 +408,66 @@ class WindowRegistryStore:
                 salt=event_id,
             )
 
+            # Idempotent fast path: same event already recorded, target still restored across
+            # all buckets with the same fingerprint, and no new competing active versions.
+            if (
+                prior_event is not None
+                and str(target_row["status"]) == ReleaseStatus.ACTIVE.value
+                and int(target_row["bucket_start"]) == 0
+                and int(target_row["bucket_end"]) == 100
+                and str(target_row["fingerprint"]) == restored_fp
+                and not current_other_ids
+            ):
+                manifest_file = self.db.save_manifest_snapshot(
+                    f"rollback_{event_id}",
+                    {
+                        "event_id": event_id,
+                        "channel": channel,
+                        "rolled_back_versions": [],
+                        "restored_version_id": target_version_id,
+                        "restored_fingerprint": restored_fp,
+                        "reason": reason,
+                        "operator": operator,
+                        "rolled_back_at": now,
+                        "idempotent_replayed": True,
+                    },
+                )
+                return RollbackReceipt(
+                    event_id=event_id,
+                    channel=channel,
+                    rolled_back_versions=(),
+                    restored_version_id=target_version_id,
+                    restored_fingerprint=restored_fp,
+                    reason=reason,
+                    operator=operator,
+                    rolled_back_at=str(prior_event["rolled_back_at"]),
+                    manifest_path=str(manifest_file),
+                    idempotent_replayed=True,
+                )
+
+            # Re-rolling forward: versions this deterministic event previously withdrew may have
+            # been reactivated by a later competing rollback. Restore them to ROLLED_BACK again.
+            reactivated: list[str] = []
+            if prior_event is not None:
+                prior_from_ids = [part for part in str(prior_event["from_version_id"]).split(",") if part]
+                for rid in prior_from_ids:
+                    row = conn.execute(
+                        "SELECT status FROM lexicon_versions WHERE version_id = ? AND channel = ?",
+                        (rid, channel),
+                    ).fetchone()
+                    if row is not None and str(row["status"]) == ReleaseStatus.ACTIVE.value:
+                        reactivated.append(rid)
+                        conn.execute(
+                            "UPDATE lexicon_versions SET status = ?, updated_at = ? WHERE version_id = ?",
+                            (ReleaseStatus.ROLLED_BACK.value, now, rid),
+                        )
+
+            for rid in current_other_ids:
+                conn.execute(
+                    "UPDATE lexicon_versions SET status = ?, updated_at = ? WHERE version_id = ?",
+                    (ReleaseStatus.ROLLED_BACK.value, now, rid),
+                )
+
             conn.execute(
                 """
                 UPDATE lexicon_versions
@@ -389,22 +477,40 @@ class WindowRegistryStore:
                 """,
                 (ReleaseStatus.ACTIVE.value, new_eff_to, restored_fp, now, target_version_id),
             )
-            conn.execute(
-                """
-                INSERT INTO lexicon_rollback_events (
-                    event_id, channel, from_version_id, to_version_id, reason, operator, rolled_back_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    event_id,
-                    channel,
-                    ",".join(rolled_ids) if rolled_ids else target_version_id,
-                    target_version_id,
-                    reason,
-                    operator,
-                    now,
-                ),
-            )
+
+            rolled_ids = tuple(dict.fromkeys((*reactivated, *current_other_ids)))
+            if prior_event is None:
+                conn.execute(
+                    """
+                    INSERT INTO lexicon_rollback_events (
+                        event_id, channel, from_version_id, to_version_id, reason, operator, rolled_back_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event_id,
+                        channel,
+                        ",".join(rolled_ids) if rolled_ids else target_version_id,
+                        target_version_id,
+                        reason,
+                        operator,
+                        now,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE lexicon_rollback_events
+                    SET from_version_id = ?, reason = ?, operator = ?, rolled_back_at = ?
+                    WHERE event_id = ?
+                    """,
+                    (
+                        ",".join(rolled_ids) if rolled_ids else target_version_id,
+                        reason,
+                        operator,
+                        now,
+                        event_id,
+                    ),
+                )
 
         manifest_file = self.db.save_manifest_snapshot(
             f"rollback_{event_id}",
@@ -417,6 +523,8 @@ class WindowRegistryStore:
                 "reason": reason,
                 "operator": operator,
                 "rolled_back_at": now,
+                "idempotent_replayed": False,
+                "reactivated_versions": reactivated,
             },
         )
         return RollbackReceipt(
@@ -429,6 +537,83 @@ class WindowRegistryStore:
             operator=operator,
             rolled_back_at=now,
             manifest_path=str(manifest_file),
+            idempotent_replayed=False,
+            reactivated_versions=tuple(reactivated),
+        )
+
+    def withdraw_version(
+        self,
+        *,
+        channel: str,
+        version_id: str,
+        reason: str,
+        operator: str = "system",
+    ) -> BucketWithdrawalReceipt:
+        """Withdraw a single canary version from its buckets without touching neighbouring versions.
+
+        Only ``version_id`` transitions ACTIVE -> ROLLED_BACK. Every other ACTIVE version on
+        the channel is left untouched, so adjacent canary/control buckets keep serving their
+        own dictionaries. Re-driving the withdrawal is an idempotent no-op.
+        """
+        now = now_utc_iso()
+        event_id = deterministic_withdrawal_event_id(channel, version_id)
+
+        with self.db.transaction() as conn:
+            target_row = conn.execute(
+                "SELECT * FROM lexicon_versions WHERE version_id = ? AND channel = ?",
+                (version_id, channel),
+            ).fetchone()
+            if target_row is None:
+                raise LexiconVersionNotFoundError(
+                    f"Cannot withdraw: version '{version_id}' not found on channel '{channel}'."
+                )
+
+            neighbour_rows = conn.execute(
+                """
+                SELECT version_id FROM lexicon_versions
+                WHERE channel = ? AND status = ? AND version_id != ?
+                ORDER BY bucket_start ASC, version_id ASC
+                """,
+                (channel, ReleaseStatus.ACTIVE.value, version_id),
+            ).fetchall()
+            neighbour_ids = tuple(str(r["version_id"]) for r in neighbour_rows)
+            bucket_range = (int(target_row["bucket_start"]), int(target_row["bucket_end"]))
+            fingerprint = str(target_row["fingerprint"])
+
+            idempotent_replayed = str(target_row["status"]) != ReleaseStatus.ACTIVE.value
+            if not idempotent_replayed:
+                conn.execute(
+                    "UPDATE lexicon_versions SET status = ?, updated_at = ? WHERE version_id = ?",
+                    (ReleaseStatus.ROLLED_BACK.value, now, version_id),
+                )
+
+        manifest_file = self.db.save_manifest_snapshot(
+            f"withdrawal_{event_id}",
+            {
+                "event_id": event_id,
+                "channel": channel,
+                "withdrawn_version_id": version_id,
+                "withdrawn_fingerprint": fingerprint,
+                "withdrawn_bucket_range": list(bucket_range),
+                "unaffected_active_versions": list(neighbour_ids),
+                "reason": reason,
+                "operator": operator,
+                "withdrawn_at": now,
+                "idempotent_replayed": idempotent_replayed,
+            },
+        )
+        return BucketWithdrawalReceipt(
+            event_id=event_id,
+            channel=channel,
+            withdrawn_version_id=version_id,
+            withdrawn_fingerprint=fingerprint,
+            withdrawn_bucket_range=bucket_range,
+            unaffected_active_versions=neighbour_ids,
+            reason=reason,
+            operator=operator,
+            withdrawn_at=now,
+            manifest_path=str(manifest_file),
+            idempotent_replayed=idempotent_replayed,
         )
 
     def get_payload(self, version_id: str) -> LexiconVersionPayload:

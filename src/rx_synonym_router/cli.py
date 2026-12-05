@@ -212,6 +212,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_rb.add_argument("--operator", default="cli", help="Operator identity.")
     p_rb.add_argument("--extend-to", default=None, help="Optional extended effective_to UTC timestamp.")
 
+    p_wd = sub.add_parser("withdraw", help="Withdraw one canary version from its buckets (neighbours untouched).")
+    p_wd.add_argument("--channel", default="app_search", help="Target search channel.")
+    p_wd.add_argument("--version", required=True, help="Canary version ID to withdraw.")
+    p_wd.add_argument("--reason", default="operator_withdrawal", help="Withdrawal reason.")
+    p_wd.add_argument("--operator", default="cli", help="Operator identity.")
+
     p_rw = sub.add_parser("rewrite", help="Execute a single patient query rewrite.")
     p_rw.add_argument("--query", required=True, help="Raw patient search query.")
     p_rw.add_argument("--user-id", default="u-cli-001", help="User identifier for canary bucketing.")
@@ -240,7 +246,11 @@ def main(argv: list[str] | None = None) -> int:
             orch = _build_orchestrator(db_path)
             if args.command == "publish":
                 payload = orch.publish_lexicon_file(args.file)
-                output = {"status": "published", "lexicon": payload.to_dict()}
+                output = {
+                    "status": "published" if not payload.idempotent_replayed else "idempotent_replayed",
+                    "idempotent_replayed": payload.idempotent_replayed,
+                    "lexicon": payload.to_dict(),
+                }
             elif args.command == "rollback":
                 rb, rec = orch.rollback_and_reconcile(
                     channel=args.channel,
@@ -250,6 +260,17 @@ def main(argv: list[str] | None = None) -> int:
                     extend_effective_to=args.extend_to,
                 )
                 output = {"status": "rolled_back", "receipt": rb.to_dict(), "reconciliation": rec.to_dict()}
+            elif args.command == "withdraw":
+                withdrawal = orch.withdraw_canary(
+                    channel=args.channel,
+                    version_id=args.version,
+                    reason=args.reason,
+                    operator=args.operator,
+                )
+                output = {
+                    "status": "withdrawn" if not withdrawal.idempotent_replayed else "idempotent_replayed",
+                    "withdrawal": withdrawal.to_dict(),
+                }
             elif args.command == "rewrite":
                 _ensure_baseline_seeded(orch)
                 outcome = orch.execute_rewrite(

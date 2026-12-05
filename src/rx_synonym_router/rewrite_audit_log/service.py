@@ -11,8 +11,13 @@ from rx_synonym_router.dosage_extractor.contracts import DosagePolicy
 from rx_synonym_router.dosage_extractor.service import DosageExtractorService
 from rx_synonym_router.generic_expander.contracts import ExpanderPolicy
 from rx_synonym_router.generic_expander.service import GenericExpanderService
-from rx_synonym_router.lexicon_release.contracts import LexiconVersionPayload, RollbackReceipt
+from rx_synonym_router.lexicon_release.contracts import (
+    BucketWithdrawalReceipt,
+    LexiconVersionPayload,
+    RollbackReceipt,
+)
 from rx_synonym_router.lexicon_release.service import LexiconReleaseService
+from rx_synonym_router.lexicon_release.version_vocab import VersionVocabArbiter
 from rx_synonym_router.pharma_tokenizer.contracts import TokenizerPolicy
 from rx_synonym_router.pharma_tokenizer.service import PharmaTokenizerService
 from rx_synonym_router.query_tree_builder.contracts import BeamGuardConfig
@@ -57,7 +62,11 @@ class RewriteAuditOrchestrator:
         self.dosage = DosageExtractorService(
             policy=DosagePolicy.from_mapping(self.policy.get("dosage"))
         )
-        self.lexicon = LexiconReleaseService(db)
+        # System-adjudicated vocab isolation scope (default STRICT_VERSION), policy overridable.
+        self._vocab_arbiter = VersionVocabArbiter(
+            policy_mapping=self.policy.get("lexicon_release")
+        )
+        self.lexicon = LexiconReleaseService(db, vocab_arbiter=self._vocab_arbiter)
         self.expander = GenericExpanderService(
             policy=ExpanderPolicy.from_mapping(self.policy.get("expander"))
         )
@@ -68,26 +77,42 @@ class RewriteAuditOrchestrator:
             config=BeamGuardConfig.from_mapping(self.policy.get("beam_rewriter"))
         )
         self._ledger = LineageLedgerStore(db)
-        self._sync_tokenizer_vocab()
-
-    def _sync_tokenizer_vocab(self) -> None:
-        for spec in self.lexicon.list_versions():
-            terms = self.lexicon.collect_known_terms(spec.version_id)
-            self.tokenizer.register_vocab_terms(terms)
 
     def publish_lexicon(self, raw_payload: dict[str, Any]) -> LexiconVersionPayload:
-        """Publish a new dictionary release, register its vocab, and invalidate stale caches."""
-        payload = self.lexicon.publish_from_dict(raw_payload)
-        terms = self.lexicon.collect_known_terms(payload.spec.version_id)
-        self.tokenizer.register_vocab_terms(terms)
-        return payload
+        """Publish a new dictionary release and cache its fingerprint-pinned segmentation vocab.
+
+        No global tokenizer mutation: the canary's compound abbreviations stay confined to
+        requests that resolve to the new version (STRICT_VERSION isolation).
+        """
+        return self.lexicon.publish_from_dict(raw_payload)
 
     def publish_lexicon_file(self, json_path: str | Path) -> LexiconVersionPayload:
         """Publish a dictionary release loaded from a JSON file."""
-        payload = self.lexicon.publish_from_file(json_path)
-        terms = self.lexicon.collect_known_terms(payload.spec.version_id)
-        self.tokenizer.register_vocab_terms(terms)
-        return payload
+        return self.lexicon.publish_from_file(json_path)
+
+    def withdraw_canary(
+        self,
+        *,
+        channel: str,
+        version_id: str,
+        reason: str,
+        operator: str = "system",
+    ) -> BucketWithdrawalReceipt:
+        """Withdraw one canary version from its buckets and drop its fingerprint-scoped caches."""
+        prior_specs = {s.version_id: s for s in self.lexicon.list_versions(channel=channel)}
+        receipt = self.lexicon.withdraw_canary_version(
+            channel=channel,
+            version_id=version_id,
+            reason=reason,
+            operator=operator,
+        )
+        withdrawn_fp = prior_specs.get(version_id)
+        if withdrawn_fp is not None:
+            self.expander.invalidate_fingerprint(withdrawn_fp.fingerprint)
+            self._vocab_arbiter.forget_fingerprint(
+                withdrawn_fp.fingerprint, channel=channel
+            )
+        return receipt
 
     def execute_rewrite(
         self,
@@ -103,16 +128,18 @@ class RewriteAuditOrchestrator:
         eff_req_id = request_id or f"req-{uuid.uuid4().hex[:10]}"
         eff_time = evaluated_at or now_utc_iso()
 
-        # Stage 1: Resolve active dictionary release for (channel, user_id, timestamp).
+        # Stage 1: Resolve AND PIN the active dictionary release for (channel, user_id, timestamp).
+        # The immutable CanaryResolution carries the adjudicated segmentation vocabulary snapshot,
+        # so concurrent publish/rollback cannot switch versions mid-rewrite (single-version contract).
         resolution = self.lexicon.resolve_for_request(
             channel=eff_channel,
             user_id=user_id,
             evaluated_at=eff_time,
         )
-        self.tokenizer.register_vocab_terms(self.lexicon.collect_known_terms(resolution.version_id))
 
-        # Stage 2: NFKC normalization & offset-aligned tokenization (M1).
-        normalized = self.tokenizer.tokenize(raw_query)
+        # Stage 2: NFKC normalization & offset-aligned tokenization (M1) using ONLY the pinned
+        # version's vocabulary — canary compound abbreviations never leak to baseline buckets.
+        normalized = self.tokenizer.tokenize_with_vocab(raw_query, resolution.segmentation_vocab)
 
         # Stage 3: Dosage strength, pack count, and formulation extraction (M2).
         dosage_res = self.dosage.extract(normalized)
@@ -168,6 +195,11 @@ class RewriteAuditOrchestrator:
                     "version_id": resolution.version_id,
                     "fingerprint": resolution.fingerprint,
                     "user_bucket": resolution.user_bucket,
+                    "bucket_range": [resolution.bucket_start, resolution.bucket_end],
+                    "pinned_at": resolution.pinned_at,
+                    "segmentation_vocab_size": len(resolution.segmentation_vocab),
+                    "vocab_isolation_mode": resolution.vocab_isolation.mode.value,
+                    "vocab_isolation_rationale": resolution.vocab_isolation.rationale,
                 },
             ),
             ModuleLineageStage(
@@ -256,16 +288,21 @@ class RewriteAuditOrchestrator:
             old_fp = prior_fps.get(vid)
             if old_fp:
                 evicted += self.expander.invalidate_fingerprint(old_fp)
+                # Drop withdrawn fingerprint vocab snapshots so post-rollback segmentation
+                # cannot reuse canary-only compound abbreviations (no residual drift).
+                self._vocab_arbiter.forget_fingerprint(old_fp, channel=channel)
         old_target_fp = prior_fps.get(target_version_id)
         if old_target_fp and old_target_fp != rb_receipt.restored_fingerprint:
             evicted += self.expander.invalidate_fingerprint(old_target_fp)
+        # Re-cache the restored version under its new post-rollback fingerprint.
+        restored_payload = self.lexicon.get_version(target_version_id)
+        self._vocab_arbiter.register_version(channel, restored_payload)
 
         # Inspect historical receipts served by rolled-back versions and compare against restored version.
         impacted_receipts: list[RewriteReceipt] = []
         for vid in rb_receipt.rolled_back_versions:
             impacted_receipts.extend(self._ledger.list_receipts(lexicon_version_id=vid, limit=200))
 
-        restored_payload = self.lexicon.get_version(target_version_id)
         eval_ts = replay_timestamp or restored_payload.spec.effective_from
 
         deltas: list[dict[str, Any]] = []
@@ -275,7 +312,8 @@ class RewriteAuditOrchestrator:
                 user_id=old_rcpt.user_id,
                 evaluated_at=eval_ts,
             )
-            norm = self.tokenizer.tokenize(old_rcpt.raw_query)
+            # Replay with the restored version's pinned vocab, mirroring the live rewrite path.
+            norm = self.tokenizer.tokenize_with_vocab(old_rcpt.raw_query, new_res.segmentation_vocab)
             dose = self.dosage.extract(norm)
             exp = self.expander.expand_for_resolution(new_res, dose.residual_terms, bypass_cache=True)
             verd = self.compliance.evaluate(

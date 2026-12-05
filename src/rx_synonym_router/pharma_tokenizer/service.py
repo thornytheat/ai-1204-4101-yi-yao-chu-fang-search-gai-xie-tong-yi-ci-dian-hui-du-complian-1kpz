@@ -22,7 +22,11 @@ class PharmaTokenizerService:
         self._extra_vocab: set[str] = set(extra_vocab)
 
     def register_vocab_terms(self, terms: Iterable[str]) -> int:
-        """Merge additional CJK drug names from active dictionaries into segmentation hints."""
+        """Merge additional CJK drug names into the process-wide segmentation hint set.
+
+        Retained for backward compatibility; version-pinned rewrites should prefer
+        :meth:`tokenize_with_vocab`, which never leaks one dictionary's terms into another.
+        """
         before = len(self._extra_vocab)
         for term in terms:
             cleaned = term.strip()
@@ -40,6 +44,23 @@ class PharmaTokenizerService:
                 details={"length": len(raw_query), "limit": self.policy.max_query_chars},
             )
         return tokenize_pharma_query(raw_query, self.policy, self._extra_vocab)
+
+    def tokenize_with_vocab(self, raw_query: str, version_vocab: Iterable[str]) -> NormalizedQuery:
+        """Tokenize using ONLY the pinned dictionary version's segmentation vocabulary.
+
+        The process-wide ``_extra_vocab`` is deliberately ignored so a canary version's new
+        compound abbreviations can never perturb baseline traffic or survive a rollback.
+        Built-in high-frequency morphemes still apply (they are version-independent
+        formulation/unit hints, not release content).
+        """
+        if not isinstance(raw_query, str):
+            raise QueryValidationError("Search query must be a string.")
+        if len(raw_query) > self.policy.max_query_chars:
+            raise QueryValidationError(
+                f"Query length {len(raw_query)} exceeds limit {self.policy.max_query_chars}.",
+                details={"length": len(raw_query), "limit": self.policy.max_query_chars},
+            )
+        return tokenize_pharma_query(raw_query, self.policy, version_vocab)
 
     def tokenize_batch(self, raw_queries: Iterable[str]) -> list[NormalizedQuery]:
         """Normalize and tokenize a sequence of queries deterministically."""

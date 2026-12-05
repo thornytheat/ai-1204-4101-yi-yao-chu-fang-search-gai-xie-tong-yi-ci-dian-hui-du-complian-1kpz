@@ -63,7 +63,7 @@ class TestEndToEndRouter(unittest.TestCase):
 
         s_routes, b_routes = dispatch("GET", "/routes", None, None, ctx)
         self.assertEqual(s_routes, 200)
-        self.assertEqual(len(b_routes["routes"]), 6)
+        self.assertEqual(len(b_routes["routes"]), 7)
 
         # Publish valid canary v2 -> 201 Created
         v2_data = json.loads(SAMPLE_V2.read_text(encoding="utf-8"))

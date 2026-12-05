@@ -2,6 +2,16 @@
   "service_name": "rx_synonym_router",
   "schema_version": "1.0",
   "default_channel": "app_search",
+  "lexicon_release": {
+    "vocab_isolation_mode": "STRICT_VERSION",
+    "vocab_isolation_rationale": "系统裁定：切分词表按解析到的词典版本严格隔离。新药复合简称仅在灰度桶内参与切分，基线流量保持历史切分确定性，回滚可精确复现灰度前词元流且无残留漂移；基线复合词命中通过灰度转正（全桶发布）补齐，而非跨桶泄漏词表。",
+    "vocab_isolation_evidence": [
+      "TRAP-25 半开时间窗 x 流量桶已保证每次请求路由到唯一词典版本",
+      "TRAP-54 指纹隔离缓存证明按版本隔离内容可执行且可失效",
+      "全渠道共用词表会改写基线词边界并在回滚后残留（漂移风险）",
+      "严格隔离使审计回执可按产生时的同一版本重放复现"
+    ]
+  },
   "tokenizer": {
     "max_query_chars": 256,
     "strip_zero_width": true,
