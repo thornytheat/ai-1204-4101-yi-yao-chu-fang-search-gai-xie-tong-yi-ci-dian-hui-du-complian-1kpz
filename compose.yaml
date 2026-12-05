@@ -1,0 +1,12 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-18201}:8000"
+    environment:
+      RX_ROUTER_DB_PATH: "${RX_ROUTER_DB_PATH:-/tmp/rx_synonym_router.db}"
+      RX_ROUTER_MANIFEST_DIR: "${RX_ROUTER_MANIFEST_DIR:-/tmp/rx_manifests}"
+      RX_ROUTER_POLICY_PATH: "${RX_ROUTER_POLICY_PATH:-/app/configs/rx_policy.json}"
+    restart: unless-stopped

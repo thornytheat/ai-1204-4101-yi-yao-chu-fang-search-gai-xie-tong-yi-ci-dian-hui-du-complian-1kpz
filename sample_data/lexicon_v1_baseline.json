@@ -1,0 +1,118 @@
+{
+  "version_id": "lex-2026.12.01-v1",
+  "channel": "app_search",
+  "effective_from": "2026-12-01T00:00:00Z",
+  "effective_to": "2026-12-15T00:00:00Z",
+  "bucket_start": 0,
+  "bucket_end": 100,
+  "release_note": "Baseline pharmaceutical synonym and compliance dictionary v1",
+  "synonym_pairs": [
+    {"left": "布洛芬", "right": "芬必得", "atc_code": "M01AE01", "otc_class": "OTC_B"},
+    {"left": "芬必得", "right": "美林", "atc_code": "M01AE01", "otc_class": "OTC_B"},
+    {"left": "布洛芬", "right": "ibuprofen", "atc_code": "M01AE01", "otc_class": "OTC_B"},
+    {"left": "对乙酰氨基酚", "right": "泰诺林", "atc_code": "N02BE01", "otc_class": "OTC_A"},
+    {"left": "泰诺林", "right": "扑热息痛", "atc_code": "N02BE01", "otc_class": "OTC_A"},
+    {"left": "对乙酰氨基酚", "right": "acetaminophen", "atc_code": "N02BE01", "otc_class": "OTC_A"},
+    {"left": "阿托伐他汀钙", "right": "立普妥", "atc_code": "C10AA05", "otc_class": "RX"},
+    {"left": "阿托伐他汀钙", "right": "阿托伐他汀", "atc_code": "C10AA05", "otc_class": "RX"},
+    {"left": "阿卡波糖", "right": "拜唐苹", "atc_code": "A10BF01", "otc_class": "RX"},
+    {"left": "苯磺酸氨氯地平", "right": "络活喜", "atc_code": "C08CA01", "otc_class": "RX"},
+    {"left": "阿莫西林", "right": "羟氨苄青霉素", "atc_code": "J01CA04", "otc_class": "RX"},
+    {"left": "阿莫西林", "right": "amoxicillin", "atc_code": "J01CA04", "otc_class": "RX"},
+    {"left": "哌替啶", "right": "杜冷丁", "atc_code": "N02AB02", "otc_class": "NARCOTIC"},
+    {"left": "三唑仑", "right": "海乐神", "atc_code": "N05CD05", "otc_class": "PSYCHOTROPIC_1"},
+    {"left": "芬太尼", "right": "多瑞吉", "atc_code": "N02AB03", "otc_class": "NARCOTIC"}
+  ],
+  "compliance_rules": [
+    {
+      "rule_id": "CMP-NARC-001",
+      "term": "哌替啶",
+      "action": "BLOCK_CONTRABAND",
+      "risk_category": "NARCOTIC_CONTROLLED",
+      "priority": 100,
+      "notice_code": "ERR_RX_NARCOTIC_FORBIDDEN",
+      "reason": "麻醉药品禁止互联网销售与检索导流"
+    },
+    {
+      "rule_id": "CMP-NARC-002",
+      "term": "杜冷丁",
+      "action": "BLOCK_CONTRABAND",
+      "risk_category": "NARCOTIC_CONTROLLED",
+      "priority": 100,
+      "notice_code": "ERR_RX_NARCOTIC_FORBIDDEN",
+      "reason": "麻醉药品商品名禁止互联网销售"
+    },
+    {
+      "rule_id": "CMP-NARC-003",
+      "term": "芬太尼",
+      "action": "BLOCK_CONTRABAND",
+      "risk_category": "NARCOTIC_CONTROLLED",
+      "priority": 100,
+      "notice_code": "ERR_RX_NARCOTIC_FORBIDDEN",
+      "reason": "芬太尼类麻醉镇痛药禁止网售"
+    },
+    {
+      "rule_id": "CMP-PSY1-001",
+      "term": "三唑仑",
+      "action": "BLOCK_CONTRABAND",
+      "risk_category": "PSYCHOTROPIC_CLASS1",
+      "priority": 98,
+      "notice_code": "ERR_RX_PSYCHOTROPIC_FORBIDDEN",
+      "reason": "第一类精神药品禁止互联网交易"
+    },
+    {
+      "rule_id": "CMP-RX-001",
+      "term": "阿托伐他汀钙",
+      "action": "REQUIRE_RX_VERIFY",
+      "risk_category": "PRESCRIPTION_ONLY",
+      "priority": 70,
+      "notice_code": "REQ_RX_PHARMACIST_REVIEW",
+      "reason": "处方药须凭有效电子处方并经执业药师审核"
+    },
+    {
+      "rule_id": "CMP-RX-002",
+      "term": "阿卡波糖",
+      "action": "REQUIRE_RX_VERIFY",
+      "risk_category": "PRESCRIPTION_ONLY",
+      "priority": 70,
+      "notice_code": "REQ_RX_PHARMACIST_REVIEW",
+      "reason": "降糖处方药须凭处方购买"
+    },
+    {
+      "rule_id": "CMP-RX-003",
+      "term": "苯磺酸氨氯地平",
+      "action": "REQUIRE_RX_VERIFY",
+      "risk_category": "PRESCRIPTION_ONLY",
+      "priority": 70,
+      "notice_code": "REQ_RX_PHARMACIST_REVIEW",
+      "reason": "降压处方药须凭处方购买"
+    },
+    {
+      "rule_id": "CMP-RX-004",
+      "term": "阿莫西林",
+      "action": "REQUIRE_RX_VERIFY",
+      "risk_category": "ANTIBIOTIC_RX",
+      "priority": 75,
+      "notice_code": "REQ_RX_ANTIBIOTIC_VERIFY",
+      "reason": "抗菌处方药须实名问诊并核验处方"
+    },
+    {
+      "rule_id": "CMP-OTC-001",
+      "term": "布洛芬",
+      "action": "ALLOW_OTC",
+      "risk_category": "OTC_ANALGESIC",
+      "priority": 10,
+      "notice_code": "OK_OTC_STANDARD",
+      "reason": "非处方解热镇痛药允许常规展示"
+    },
+    {
+      "rule_id": "CMP-OTC-002",
+      "term": "对乙酰氨基酚",
+      "action": "ALLOW_OTC",
+      "risk_category": "OTC_ANALGESIC",
+      "priority": 10,
+      "notice_code": "OK_OTC_STANDARD",
+      "reason": "非处方解热镇痛药允许常规展示"
+    }
+  ]
+}

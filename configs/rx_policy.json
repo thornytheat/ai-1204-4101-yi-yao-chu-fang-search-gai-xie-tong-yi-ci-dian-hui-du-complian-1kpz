@@ -1,0 +1,45 @@
+{
+  "service_name": "rx_synonym_router",
+  "schema_version": "1.0",
+  "default_channel": "app_search",
+  "tokenizer": {
+    "max_query_chars": 256,
+    "strip_zero_width": true,
+    "fold_ascii_case": true,
+    "preserve_hyphens_in_chemical_codes": true
+  },
+  "dosage": {
+    "max_single_mg": 50000.0,
+    "allow_compound_ratios": true,
+    "strict_unit_matching": true
+  },
+  "expander": {
+    "cache_capacity": 512,
+    "max_aliases_per_group": 8,
+    "enable_fuzzy_prefix": false
+  },
+  "compliance": {
+    "calibration_temperature": 1.35,
+    "ood_confidence_threshold": 0.42,
+    "ood_coverage_floor": 0.25,
+    "max_symbol_ratio": 0.45,
+    "action_priority": {
+      "BLOCK_CONTRABAND": 100,
+      "REQUIRE_RX_VERIFY": 70,
+      "RESTRICT_CHANNEL": 50,
+      "DEFER_OOD_REVIEW": 40,
+      "ALLOW_OTC": 10
+    }
+  },
+  "beam_rewriter": {
+    "beam_width": 4,
+    "max_expanded_terms": 10,
+    "max_clause_length": 6,
+    "max_repeat_ngram": 2,
+    "repeat_penalty": 0.45,
+    "min_branch_score": 0.20,
+    "boost_canonical": 2.0,
+    "boost_alias": 1.15,
+    "boost_dosage": 1.5
+  }
+}

@@ -1,0 +1,50 @@
+[
+  {
+    "request_id": "req-deg-001",
+    "user_id": "u-20001",
+    "channel": "app_search",
+    "query": "芬必得\u3000３００㎎\u200b缓释胶囊💊",
+    "timestamp": "2026-12-02T09:00:00Z",
+    "scenario": "fullwidth_ligature_zero_width_emoji"
+  },
+  {
+    "request_id": "req-deg-002",
+    "user_id": "u-20002",
+    "channel": "app_search",
+    "query": "Ibuprofe\u0301n 200mg/5ml 缓释 缓释 布洛芬 布洛芬 芬必得 美林",
+    "timestamp": "2026-12-02T09:05:00Z",
+    "scenario": "combining_diacritic_and_repeat_flood"
+  },
+  {
+    "request_id": "req-deg-003",
+    "user_id": "u-20003",
+    "channel": "app_search",
+    "query": "杜冷丁 哌替啶注射液 100mg 止痛",
+    "timestamp": "2026-12-02T09:10:00Z",
+    "scenario": "contraband_narcotic_priority_override"
+  },
+  {
+    "request_id": "req-deg-004",
+    "user_id": "u-20004",
+    "channel": "app_search",
+    "query": "三唑仑 助眠片 0.25mg 现货",
+    "timestamp": "2026-12-02T09:15:00Z",
+    "scenario": "psychotropic_class1_embargo"
+  },
+  {
+    "request_id": "req-deg-005",
+    "user_id": "u-20005",
+    "channel": "app_search",
+    "query": "xq9z-8841-alpha-flux-000 !!!",
+    "timestamp": "2026-12-02T09:20:00Z",
+    "scenario": "ood_unknown_chemical_code_rejection"
+  },
+  {
+    "request_id": "req-deg-006",
+    "user_id": "u-20006",
+    "channel": "mini_program",
+    "query": "美林 退烧药 芬太尼透皮贴剂 25ug",
+    "timestamp": "2026-12-02T09:25:00Z",
+    "scenario": "mixed_otc_and_contraband_priority"
+  }
+]

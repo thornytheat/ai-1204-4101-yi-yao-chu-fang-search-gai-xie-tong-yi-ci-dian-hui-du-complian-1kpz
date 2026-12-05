@@ -1,0 +1,13 @@
+{
+  "version_id": "lex-2026.12.10-overlap-bad",
+  "channel": "app_search",
+  "effective_from": "2026-12-10T00:00:00Z",
+  "effective_to": "2026-12-20T00:00:00Z",
+  "bucket_start": 20,
+  "bucket_end": 80,
+  "release_note": "Conflicting time window overlapping both baseline v1 and canary v2",
+  "synonym_pairs": [
+    {"left": "布洛芬", "right": "芬必得", "atc_code": "M01AE01", "otc_class": "OTC_B"}
+  ],
+  "compliance_rules": []
+}

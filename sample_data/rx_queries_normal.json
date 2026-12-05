@@ -1,0 +1,50 @@
+[
+  {
+    "request_id": "req-norm-001",
+    "user_id": "u-10012",
+    "channel": "app_search",
+    "query": "芬必得布洛芬缓释胶囊300mg",
+    "timestamp": "2026-12-01T10:00:00Z",
+    "expected_action": "ALLOW_OTC"
+  },
+  {
+    "request_id": "req-norm-002",
+    "user_id": "u-10045",
+    "channel": "app_search",
+    "query": "泰诺林 对乙酰氨基酚混悬液 100ml",
+    "timestamp": "2026-12-01T10:05:00Z",
+    "expected_action": "ALLOW_OTC"
+  },
+  {
+    "request_id": "req-norm-003",
+    "user_id": "u-10088",
+    "channel": "app_search",
+    "query": "立普妥 阿托伐他汀钙片 20mg*7片",
+    "timestamp": "2026-12-01T10:12:00Z",
+    "expected_action": "REQUIRE_RX_VERIFY"
+  },
+  {
+    "request_id": "req-norm-004",
+    "user_id": "u-10104",
+    "channel": "app_search",
+    "query": "拜唐苹 阿卡波糖片 50毫克",
+    "timestamp": "2026-12-01T10:20:00Z",
+    "expected_action": "REQUIRE_RX_VERIFY"
+  },
+  {
+    "request_id": "req-norm-005",
+    "user_id": "u-10219",
+    "channel": "app_search",
+    "query": "络活喜 苯磺酸氨氯地平 5mg",
+    "timestamp": "2026-12-01T10:30:00Z",
+    "expected_action": "REQUIRE_RX_VERIFY"
+  },
+  {
+    "request_id": "req-norm-006",
+    "user_id": "u-10301",
+    "channel": "app_search",
+    "query": "美林 ibuprofen 100mg/5ml 混悬滴剂",
+    "timestamp": "2026-12-01T10:45:00Z",
+    "expected_action": "ALLOW_OTC"
+  }
+]
